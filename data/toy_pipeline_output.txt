@@ -1,0 +1,33 @@
+
+S1  Gaussian weights, Gaussian activations (no outliers)
+   absmean raw                            output error   51.0%
+   absmean rotated                        output error   51.2%
+   oracle raw                             output error   43.1%
+   oracle rotated                         output error   43.3%
+   rotated weights, UNrotated x (bug)     output error  120.1%
+
+S2  weights with sparse large outliers (1 in 800 entries x40)
+   absmean raw                            output error   84.6%
+   absmean rotated                        output error   43.6%
+   oracle raw                             output error   32.5%
+   oracle rotated                         output error   38.1%
+   rotated weights, UNrotated x (bug)     output error  125.0%
+
+S3  Gaussian weights, activations with 4 'massive' channels (x30)
+   absmean raw                            output error   51.4%
+   absmean rotated                        output error   51.9%
+   oracle raw                             output error   43.8%
+   oracle rotated                         output error   44.1%
+   rotated weights, UNrotated x (bug)     output error  120.7%
+
+S4  both: weight outliers + massive activation channels
+   absmean raw                            output error   73.8%
+   absmean rotated                        output error   51.5%
+   oracle raw                             output error   40.3%
+   oracle rotated                         output error   46.7%
+   rotated weights, UNrotated x (bug)     output error  137.3%
+
+Packed sizes for this layer ( 262144 weights ):
+  PQ2_0       68.0 KiB   (2.125 bpw)
+  PTQ1_0      56.0 KiB   (1.750 bpw)
+  FP16       512.0 KiB   (16.000 bpw)

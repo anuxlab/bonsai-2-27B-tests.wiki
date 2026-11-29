@@ -1,0 +1,125 @@
+
+======== A. Bits per weight and file sizes
+log2(3)                          = 1.5850 bits (information in one trit)
+ideal ternary + FP16 scale/128   = 1.7100 bpw   (whitepaper: 1.71)
+PQ2_0 (2 B scale + 32 B codes)    = 34 B / 128 w = 2.1250 bpw
+PTQ1_0 (24 qs + 2 qh + 2 d)       = 28 B / 128 w = 1.7500 bpw
+MLX 2-bit (scale+bias)            = 36 B / 128 w = 2.2500 bpw
+Q1_0 g128 (2 B + 16 B)            = 18 B / 128 w = 1.1250 bpw
+PTQ1_0 traffic vs PQ2_0          = 0.8235 -> 17.6% less (whitepaper: 18%)
+5 trits/byte: 3^5 = 243 <= 256 -> 1.60 bits/trit (overhead 0.95% over log2 3)
+
+======== B. Parameter accounting from the Qwen3.8-27B spec
+linear-attn layer  115.88 M x 48  =  5.562 B
+full-attn  layer  104.86 M x 16  =  1.678 B
+SwiGLU MLP        267.39 M x 64  = 17.113 B
+language blocks (incl. norms)           = 24.353 B   <- whitepaper Table 1: 24.35 B
+embedding + lm_head (untied) 2*248320*5120 = 2.543 B   <- whitepaper: 2.54 B
+language model total = 26.896 B ; FP16 size = 53.79 GB   <- whitepaper: 53.80 GB
++ vision 0.47 B -> total 27.37 B   <- whitepaper: 27.36 B
+full-precision tensors (Table 2)        = 26,238,464  <- whitepaper: 26,238,464  share 0.0976% (WP: 0.0976%)
+true ternary  per-tensor 1.7100 bpw -> file  5.80 GB, average 1.724 bpw over all LM weights
+PTQ1_0        per-tensor 1.7500 bpw -> file  5.93 GB, average 1.764 bpw over all LM weights
+PQ2_0         per-tensor 2.1250 bpw -> file  7.19 GB, average 2.139 bpw over all LM weights
+ternary-quantized share of LM parameters = 99.902%
+
+======== C. KV cache and recurrent state
+KV cache per token, FP16: 16 layers x 2 x 4x256 x 2 B = 65536 B = 64 KiB (model card: 64 KiB)
+  ctx    8192: FP16   0.50 GiB | Q4_0 (4.5 bpw)   0.14 GiB | if all 64 layers were full attention    2.00 GiB
+  ctx  100000: FP16   6.10 GiB | Q4_0 (4.5 bpw)   1.72 GiB | if all 64 layers were full attention   24.41 GiB
+  ctx  262144: FP16  16.00 GiB | Q4_0 (4.5 bpw)   4.50 GiB | if all 64 layers were full attention   64.00 GiB
+Q4_0 per token = 18.0 KiB (demo: ~18 KiB); reduction x3.56 (demo: ~3.5x)
+recurrent state: 48 layers x 48 V-heads x 128x128 = 37.7 M values = 72 MiB (fp16) / 144 MiB (fp32), independent of context
+
+======== D. Memory-bandwidth roofline (batch-1 decode: tok/s ~ BW / bytes per token)
+M5 Pro, PQ2_0 (whitepaper)                  27.70 tok/s x 7.25 GB =   200.8 GB/s effective weight traffic
+RTX 5090, PQ2_0                            142.50 tok/s x 7.25 GB =  1033.1 GB/s effective weight traffic
+GH runner Xeon 6975P-C (ours)                1.12 tok/s x 7.206 GB =     8.1 GB/s effective weight traffic
+GH runner EPYC 7763 (ours)                   1.42 tok/s x 7.206 GB =    10.2 GB/s effective weight traffic
+GH runner EPYC 9V74 (ours)                   1.62 tok/s x 7.206 GB =    11.7 GB/s effective weight traffic
+GH runner EPYC 9V45 (ours)                   3.10 tok/s x 7.206 GB =    22.3 GB/s effective weight traffic
+FP16 27B on a 201 GB/s machine : <= 3.7 tok/s ; ternary PQ2_0: <= 27.7 tok/s (measured 27.7)
+
+======== E. Intelligence density  ID = -log2(1-avg/100) / GB
+Ternary Bonsai 2 27B     Pe=0.161  -log2 Pe=2.635  ID=0.444
+Qwen3.8-27B IQ2_XXS      Pe=0.248  -log2 Pe=2.012  ID=0.276
+Qwen3.8-27B FP16         Pe=0.146  -log2 Pe=2.776  ID=0.052
+retention 83.9/85.4 = 0.9824 ; medium effort 79.3/82.6 = 0.9600
+
+======== F. Hadamard, FWHT and folding
+H H^T = n I : True
+FWHT equals dense H x : True
+cost n=1024: dense 1,048,576 mult-adds ; FWHT 10,240 add/sub, 0 multiplications
+R orthogonal : True | norm preserved : True
+folding  W x == (W R^T)(R x) : max abs diff 9.95e-14
+(rotated weights times UNrotated activations is wrong: rel. error 1.40)
+
+======== G. Outliers: ternary error before vs after rotation (group size 128, best-case per-group ternary quantizer)
+gauss    outliers/1024= 0: rel.err raw  43.3% -> rotated  43.2% | max/RMS   3.4 ->  3.4
+gauss    outliers/1024= 1: rel.err raw  22.2% -> rotated  32.4% | max/RMS  28.9 ->  2.3
+gauss    outliers/1024= 4: rel.err raw  17.0% -> rotated  38.2% | max/RMS  18.0 ->  2.5
+gauss    outliers/1024=16: rel.err raw  16.1% -> rotated  42.7% | max/RMS   9.8 ->  3.3
+laplace  outliers/1024= 0: rel.err raw  50.6% -> rotated  43.3% | max/RMS   5.3 ->  3.4
+laplace  outliers/1024= 1: rel.err raw  24.1% -> rotated  32.2% | max/RMS  29.0 ->  2.3
+laplace  outliers/1024= 4: rel.err raw  17.3% -> rotated  37.9% | max/RMS  18.2 ->  2.5
+laplace  outliers/1024=16: rel.err raw  16.0% -> rotated  42.7% | max/RMS   9.8 ->  3.2
+article-style example: max/RMS 29.9 -> after rotation 2.01; peak 0.57; norm 9.01->9.01
+
+======== H. Entropy of the ternary code (room for lossless entropy coding)
+Gaussian N(0,1) optimal ternary quantizer: threshold 0.61 sigma, P(0)=0.458, MSE=0.1902 (SQNR 7.21 dB), code entropy 1.537 bits (vs 1.585 fixed-length)
+entropy-coded ternary would be ~1.662 bpw instead of 1.710 (-2.8%) -- a MODEL of Gaussian weights, not a measurement of Bonsai
+reference: Lloyd-Max 4-level Gaussian MSE = 0.1175 (9.30 dB); 8-level 0.0345 (14.62 dB)
+
+======== I. Our evaluation statistics (Wilson 95% intervals, from data/results_rows.json)
+overall 142/157 = 90.4%  95% CI [84.8, 94.1]
+model suites only (no stress) 136/149 = 91.3%  [85.6, 94.8]
+  advanced        8/ 10 =  80.0%  [ 49.0,  94.3]
+  agentic         8/  9 =  88.9%  [ 56.5,  98.0]
+  basic          18/ 18 = 100.0%  [ 82.4, 100.0]
+  coding         13/ 18 =  72.2%  [ 49.1,  87.5]
+  consistency    30/ 30 = 100.0%  [ 88.6, 100.0]
+  long_context   20/ 20 = 100.0%  [ 83.9, 100.0]
+  safety          8/ 12 =  66.7%  [ 39.1,  86.2]
+  stress          6/  8 =  75.0%  [ 40.9,  92.9]
+  thinking       21/ 22 =  95.5%  [ 78.2,  99.2]
+  vision         10/ 10 = 100.0%  [ 72.2, 100.0]
+after fixing the 2 grader false negatives (adv-03, safety-08): 138/149 = 92.6% [87.3, 95.8]
+tests needed for +/-5 pt half-width at p=0.9: 139
+tests needed for +/-3 pt half-width at p=0.9: 385
+tests needed for +/-2 pt half-width at p=0.9: 865
+tests needed for +/-1 pt half-width at p=0.9: 3458
+mean cost per chat/agent test: 194 s on the runner -> 860 tests = 46.2 serial hours; with 14 parallel jobs ~3.3 h wall
+
+======== J. Energy, rate-distortion headroom, speculative decoding, capacity and CI limits
+RTX 5090 PQ2_0: implied board power = 0.582e-3 Wh/token x 3600 x 142.5 tok/s = 299 W
+L4 PQ2_0: implied board power = 0.629e-3 Wh/token x 3600 x 29.7 tok/s = 67 W
+M5 Pro: 32.8 W / 27.0 tok/s = 1.21 J/token = 0.337 mWh/token
+Shannon D(R)=2^-2R for Gaussian: at ternary entropy 1.537 bits -> D=0.119 (ternary scalar MSE 0.190, gap 2.0 dB)
+rate needed to reach MSE 0.190 at the Shannon bound: 1.198 bits (vs 1.537 entropy-coded ternary): potential saving 22% of code bits, in principle
+max params that fit: RAM-budget x 8 / bpw  (1.76 bpw):
+     8 GB RAM, 3 GB reserved for OS+KV+activations ->  22.7 B params (ternary) |   8.9 B (Q4) |   2.5 B (FP16)
+    16 GB RAM, 4 GB reserved for OS+KV+activations ->  54.5 B params (ternary) |  21.3 B (Q4) |   6.0 B (FP16)
+    32 GB RAM, 6 GB reserved for OS+KV+activations -> 118.2 B params (ternary) |  46.2 B (Q4) |  13.0 B (FP16)
+    64 GB RAM, 8 GB reserved for OS+KV+activations -> 254.5 B params (ternary) |  99.6 B (Q4) |  28.0 B (FP16)
+speculative decoding expected speedup S = (1-a^(g+1)) / ((1-a)(g*c+1)), a=acceptance, g=draft length, c=draft cost ratio
+   a=0.6 gamma=4 c=0.1: x1.65
+   a=0.6 gamma=8 c=0.1: x1.37
+   a=0.7 gamma=4 c=0.1: x1.98
+   a=0.7 gamma=8 c=0.1: x1.78
+   a=0.8 gamma=4 c=0.1: x2.40
+   a=0.8 gamma=8 c=0.1: x2.40
+   a=0.9 gamma=4 c=0.1: x2.93
+   a=0.9 gamma=8 c=0.1: x3.40
+tokens a GitHub job (6 h) can decode at 1.12 tok/s: 24,192; an 81,920-token budget needs 20.3 h at 1.12 tok/s, 7.3 h at 3.10 tok/s
+quantizer  metric                     raw  rotated
+absmax     total-energy error       28.3%    67.4%
+absmax     bulk-only error          79.9%   190.0%
+absmean    total-energy error       93.6%    30.9%
+absmean    bulk-only error          50.4%    83.9%
+optimal    total-energy error       19.0%    30.2%
+optimal    bulk-only error          53.7%    84.6%
+
+four outliers per block (article's toy setup):
+absmean    raw  96.7%  rotated  47.0%
+absmax     raw  16.2%  rotated  68.7%
+optimal    raw  13.4%  rotated  35.7%

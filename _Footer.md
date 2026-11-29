@@ -1,0 +1,1 @@
+Bonsai-2-27B wiki · knowledge as of 27 Nov 2026 · every derived number is re-runnable: [Reproduce and Verify](A6-Reproduce-and-Verify) · pipeline repo [`anuxlab/bonsai-2-27B-tests`](https://github.com/anuxlab/bonsai-2-27B-tests) · primary source: PrismML Bonsai 2 27B whitepaper
